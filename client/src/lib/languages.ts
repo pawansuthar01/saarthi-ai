@@ -1,0 +1,27 @@
+export const INDIAN_LANGUAGES = [
+  'Assamese',
+  'Bengali',
+  'Bodo',
+  'Dogri',
+  'English',
+  'Gujarati',
+  'Hindi',
+  'Kannada',
+  'Kashmiri',
+  'Konkani',
+  'Maithili',
+  'Malayalam',
+  'Manipuri',
+  'Marathi',
+  'Nepali',
+  'Odia',
+  'Punjabi',
+  'Sanskrit',
+  'Santali',
+  'Sindhi',
+  'Tamil',
+  'Telugu',
+  'Urdu',
+] as const;
+
+export const DEFAULT_LANGUAGE = 'Hindi';

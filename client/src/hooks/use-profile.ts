@@ -15,8 +15,14 @@ export function useUpdateProfile() {
 
   return useMutation({
     mutationFn: (data: Partial<UserProfile>) => profileService.updateProfile(data),
-    onSuccess: (profile) => {
+    onSuccess: (profile, variables) => {
       queryClient.setQueryData(profileQueryKey, profile);
+      if (variables.accountType) {
+        queryClient.removeQueries({ queryKey: ['chats'] });
+        queryClient.removeQueries({ queryKey: ['seeker-feed'] });
+        queryClient.removeQueries({ queryKey: ['provider'] });
+        queryClient.removeQueries({ queryKey: ['opportunities'] });
+      }
     },
   });
 }

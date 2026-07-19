@@ -1,18 +1,30 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@/components/ui/button';
 import Input from '@/components/ui/input';
 import OtpInput from '@/components/ui/otp-input';
 import { sendOtp, verifyOtp, resendOtp } from '@/services/auth';
 import { ApiError } from '@/lib/api';
+import { BadgeCheck, BriefcaseBusiness, GraduationCap, Landmark } from 'lucide-react';
+import Logo from '@/components/ui/logo';
 
 type AuthStep = 'phone' | 'otp';
 
-const OTP_LENGTH = 4;
+const OTP_LENGTH = 6;
 const RESEND_SECONDS = 30;
+
+const highlights = [
+  { icon: Landmark, text: 'Find verified government benefits and central welfare schemes.' },
+  { icon: GraduationCap, text: 'Access academic scholarships, fellowships, and training grants.' },
+  { icon: BriefcaseBusiness, text: 'Apply directly to verified jobs, internships, and freelance projects.' },
+  { icon: Logo, text: 'Get clear, step-by-step assistance in your preferred language.' },
+  { icon: BadgeCheck, text: 'Track all your active applications in one simplified dashboard.' },
+];
 
 export default function AuthPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const redirectTo = (location.state as { from?: string } | null)?.from || '/chat';
 
   const [step, setStep] = useState<AuthStep>('phone');
   const [phone, setPhone] = useState('');
@@ -35,105 +47,92 @@ export default function AuthPage() {
 
   const handleSendOtp = async (e: FormEvent) => {
     e.preventDefault();
-
-    if (phone.length !== 10) {
-      setPhoneError('Please enter a valid 10-digit phone number');
-      return;
-    }
-
+    if (phone.length !== 10) { setPhoneError('Please enter a valid 10-digit phone number'); return; }
     setLoading(true);
     try {
       await sendOtp(phone);
-      setStep('otp');
-      setOtp('');
-      setResendTimer(RESEND_SECONDS);
+      setStep('otp'); setOtp(''); setResendTimer(RESEND_SECONDS);
     } catch (error) {
-      setPhoneError(
-        error instanceof ApiError ? error.message : 'Failed to send OTP. Please try again.'
-      );
-    } finally {
-      setLoading(false);
-    }
+      setPhoneError(error instanceof ApiError ? error.message : 'Failed to send OTP. Please try again.');
+    } finally { setLoading(false); }
   };
 
   const handleVerifyOtp = async (e: FormEvent) => {
     e.preventDefault();
-
-    if (otp.length !== OTP_LENGTH) {
-      setOtpError(`Please enter the ${OTP_LENGTH}-digit OTP`);
-      return;
-    }
-
+    if (otp.length !== OTP_LENGTH) { setOtpError(`Please enter the ${OTP_LENGTH}-digit OTP`); return; }
     setLoading(true);
     try {
       const response = await verifyOtp(phone, otp);
-      if (response.user.isNewUser) {
-        navigate('/onboarding', { state: { phone } });
-        return;
-      }
-      navigate('/chat');
+      if (response.user.isNewUser) { navigate('/onboarding', { state: { phone } }); return; }
+      navigate(redirectTo, { replace: true });
     } catch (error) {
-      setOtpError(
-        error instanceof ApiError ? error.message : 'Invalid OTP. Please try again.'
-      );
-    } finally {
-      setLoading(false);
-    }
+      setOtpError(error instanceof ApiError ? error.message : 'Invalid OTP. Please try again.');
+    } finally { setLoading(false); }
   };
 
   const handleResendOtp = async () => {
     if (resendTimer > 0) return;
-    setOtp('');
-    setOtpError('');
-    setResendTimer(RESEND_SECONDS);
-    try {
-      await resendOtp(phone);
-    } catch (error) {
-      setOtpError(
-        error instanceof ApiError ? error.message : 'Failed to resend OTP. Please try again.'
-      );
-      setResendTimer(0);
-    }
-  };
-
-  const handleChangeNumber = () => {
-    setStep('phone');
-    setOtp('');
-    setOtpError('');
-    setResendTimer(0);
+    setOtp(''); setOtpError(''); setResendTimer(RESEND_SECONDS);
+    try { await resendOtp(phone); }
+    catch (error) { setOtpError(error instanceof ApiError ? error.message : 'Failed to resend OTP.'); setResendTimer(0); }
   };
 
   return (
-    <div className="flex min-h-screen bg-white dark:bg-slate-950">
-      <div className="relative hidden w-1/2 items-center justify-center overflow-hidden bg-indigo-600 lg:flex">
-        <div className="absolute -left-24 -top-24 h-96 w-96 rounded-full bg-indigo-500/50 blur-3xl" />
-        <div className="absolute -bottom-24 -right-24 h-96 w-96 rounded-full bg-indigo-400/40 blur-3xl" />
+    <div className="flex min-h-screen bg-white dark:bg-[#06070d]">
+      {/* ── Left panel ── */}
+      <div className="relative hidden w-1/2 flex-col justify-between overflow-hidden bg-blue-600 px-12 py-12 lg:flex">
+        {/* Logo */}
+        <div className="relative z-10 flex items-center gap-3">
+          <Logo className="h-11 w-11 object-contain" />
+          <span className="text-lg font-extrabold tracking-tight text-white">Saarthi</span>
+        </div>
 
-        <div className="relative z-10 max-w-md px-10 text-white">
-          <h1 className="text-4xl font-bold leading-tight">
-            AI Opportunity Copilot
+        {/* Main content */}
+        <div className="relative z-10">
+          <h1 className="max-w-sm text-2xl font-bold leading-tight tracking-tight text-white lg:text-3xl">
+            Your personal guide to every opportunity
           </h1>
-          <p className="mt-4 text-lg text-indigo-100">
-            Discover opportunities tailored for you. Sign in securely with your
-            phone number — no passwords needed.
+          <p className="mt-4 max-w-xs text-sm leading-6 text-blue-100/90 font-normal">
+            Discover verified government schemes, local scholarships, jobs, and freelance contracts tailored to your exact profile.
           </p>
+
+          {/* Highlights */}
+          <ul className="mt-8 flex flex-col gap-3">
+            {highlights.map(({ icon: Icon, text }) => (
+              <li key={text} className="flex items-center gap-3 text-sm text-blue-50">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-700/60 border border-blue-500/40">
+                  <Icon className="h-3.5 w-3.5 text-white" />
+                </span>
+                {text}
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        {/* Bottom quote */}
+        <div className="relative z-10 rounded-xl border border-blue-500/30 bg-blue-700/30 px-5 py-4">
+          <p className="text-sm italic leading-6 text-blue-50">"Found a scholarship in 2 minutes that I would have never discovered on my own."</p>
+          <p className="mt-2 text-xs font-bold text-blue-200">— Priya M., Student, Delhi</p>
         </div>
       </div>
 
-      <div className="flex w-full items-center justify-center px-4 py-12 sm:px-6 lg:w-1/2">
+      {/* ── Right panel ── */}
+      <div className="flex w-full flex-col items-center justify-center px-6 py-12 lg:w-1/2">
+        {/* Mobile logo */}
+        <div className="mb-10 flex items-center gap-2.5 lg:hidden">
+          <Logo className="h-10 w-10 object-contain" />
+          <span className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white">Saarthi</span>
+        </div>
+
         <div className="w-full max-w-sm">
           {step === 'phone' ? (
-            <form
-              key="phone"
-              onSubmit={handleSendOtp}
-              className="animate-slide-up-fade-in space-y-6"
-            >
+            <form key="phone" onSubmit={handleSendOtp} className="animate-slide-up-fade-in space-y-6">
               <div>
-                <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-                  Welcome 👋
+                <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+                  Welcome back 👋
                 </h2>
-                <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-                  Enter your phone number to login or register
+                <p className="mt-1.5 text-sm leading-6 text-slate-500 dark:text-slate-400">
+                  Enter your phone number to sign in or create an account
                 </p>
               </div>
 
@@ -149,37 +148,28 @@ export default function AuthPage() {
                 value={phone}
                 onChange={(e) => handlePhoneChange(e.target.value)}
                 error={phoneError}
-                hint="We'll send you a one-time password"
+                hint="We'll send you a one-time password via SMS"
               />
 
-              <Button
-                type="submit"
-                disabled={loading}
-                className="w-full disabled:cursor-not-allowed disabled:opacity-60"
-              >
+              <Button type="submit" disabled={loading} className="w-full disabled:cursor-not-allowed disabled:opacity-60">
                 {loading ? 'Sending OTP...' : 'Continue'}
               </Button>
+
+              <p className="text-center text-xs text-slate-400 dark:text-zinc-500">
+                No password needed · Secure OTP login
+              </p>
             </form>
           ) : (
-            <form
-              key="otp"
-              onSubmit={handleVerifyOtp}
-              className="animate-slide-up-fade-in space-y-6"
-            >
+            <form key="otp" onSubmit={handleVerifyOtp} className="animate-slide-up-fade-in space-y-6">
               <div>
-                <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
+                <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
                   Verify OTP
                 </h2>
-                <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+                <p className="mt-1.5 text-sm leading-6 text-slate-500 dark:text-slate-400">
                   Enter the {OTP_LENGTH}-digit code sent to{' '}
-                  <span className="font-medium text-slate-700 dark:text-slate-200">
-                    +91 {phone}
-                  </span>{' '}
-                  <button
-                    type="button"
-                    onClick={handleChangeNumber}
-                    className="cursor-pointer font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-                  >
+                  <span className="font-bold text-slate-700 dark:text-slate-200">+91 {phone}</span>
+                  {' '}&nbsp;
+                  <button type="button" onClick={() => { setStep('phone'); setOtp(''); setOtpError(''); setResendTimer(0); }} className="font-medium text-blue-600 hover:underline dark:text-blue-400">
                     Change
                   </button>
                 </p>
@@ -188,36 +178,20 @@ export default function AuthPage() {
               <OtpInput
                 length={OTP_LENGTH}
                 value={otp}
-                onChange={(value) => {
-                  setOtp(value);
-                  setOtpError('');
-                }}
+                onChange={(value) => { setOtp(value); setOtpError(''); }}
                 error={otpError}
               />
 
-              <Button
-                type="submit"
-                disabled={loading || otp.length !== OTP_LENGTH}
-                className="w-full disabled:cursor-not-allowed disabled:opacity-60"
-              >
+              <Button type="submit" disabled={loading || otp.length !== OTP_LENGTH} className="w-full disabled:cursor-not-allowed disabled:opacity-60">
                 {loading ? 'Verifying...' : 'Verify & Continue'}
               </Button>
 
               <p className="text-center text-sm text-slate-500 dark:text-slate-400">
                 Didn't receive the code?{' '}
                 {resendTimer > 0 ? (
-                  <span>
-                    Resend in{' '}
-                    <span className="font-medium text-slate-700 dark:text-slate-200">
-                      {resendTimer}s
-                    </span>
-                  </span>
+                  <span>Resend in <span className="font-bold text-slate-700 dark:text-slate-200">{resendTimer}s</span></span>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={handleResendOtp}
-                    className="cursor-pointer font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-                  >
+                  <button type="button" onClick={handleResendOtp} className="cursor-pointer font-medium text-blue-600 hover:underline dark:text-blue-400">
                     Resend OTP
                   </button>
                 )}

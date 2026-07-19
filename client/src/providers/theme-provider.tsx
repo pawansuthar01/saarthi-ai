@@ -1,23 +1,32 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { authChangedEvent, isAuthenticated } from '@/lib/auth';
 
 type Theme = 'light' | 'dark';
 
 interface ThemeContextType {
   theme: Theme;
   toggleTheme: () => void;
+  applyTheme: (theme: Theme) => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && isAuthenticated()) {
       const saved = localStorage.getItem('theme');
       if (saved === 'light' || saved === 'dark') return saved;
-      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     }
-    return 'dark';
+    return 'light';
   });
+
+  useEffect(() => {
+    const syncThemeForAuth = () => {
+      if (!isAuthenticated()) setTheme('light');
+    };
+    window.addEventListener(authChangedEvent, syncThemeForAuth);
+    return () => window.removeEventListener(authChangedEvent, syncThemeForAuth);
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('theme', theme);
@@ -30,11 +39,19 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   const toggleTheme = () => {
+    if (!isAuthenticated()) {
+      setTheme('light');
+      return;
+    }
     setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
   };
 
+  const applyTheme = (nextTheme: Theme) => {
+    if (isAuthenticated()) setTheme(nextTheme);
+  };
+
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, toggleTheme, applyTheme }}>
       {children}
     </ThemeContext.Provider>
   );

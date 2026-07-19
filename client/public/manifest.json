@@ -1,0 +1,16 @@
+{
+  "short_name": "Saarthi AI",
+  "name": "Saarthi AI - Career Assistant",
+  "icons": [
+    {
+      "src": "/logo.png",
+      "type": "image/png",
+      "sizes": "any"
+    }
+  ],
+  "start_url": "/",
+  "background_color": "#050505",
+  "theme_color": "#2563eb",
+  "display": "standalone",
+  "orientation": "portrait"
+}

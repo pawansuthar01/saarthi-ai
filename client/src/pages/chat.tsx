@@ -1,15 +1,41 @@
-import { useMemo, useState, useEffect, useRef } from 'react';
-import { Crosshair, Lightbulb, PanelRightClose, PanelRightOpen, Route, Sparkles, Target } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router-dom';
-import ChatSidebar from '@/components/chat/chat-sidebar';
-import ChatMessage from '@/components/chat/chat-message';
-import ChatInput from '@/components/chat/chat-input';
-import TypingIndicator from '@/components/chat/typing';
-import { chatService, ChatSession, Message } from '@/services/chat';
-import { useProfile } from '@/hooks/use-profile';
-import Skeleton from '@/components/ui/skeleton';
+import { useState, useEffect, useRef } from "react";
+import { Crosshair, Sparkles, ArrowRight } from "lucide-react";
+import { useNavigate, useParams } from "react-router-dom";
+import ChatMessage from "@/components/chat/chat-message";
+import ChatInput from "@/components/chat/chat-input";
+import TypingIndicator from "@/components/chat/typing";
+import { chatService, ChatAttachment, ChatSession, Message } from "@/services/chat";
+import { useProfile } from "@/hooks/use-profile";
+import { profileQueryKey } from "@/hooks/use-profile";
+import { useQueryClient } from "@tanstack/react-query";
+import { profileService } from "@/services/profile";
+import { useTheme } from "@/providers/theme-provider";
+import Skeleton from "@/components/ui/skeleton";
+import InsightsPanel from "@/components/chat/insights-panel";
 
 const CHAT_PAGE_SIZE = 10;
+
+function requestedThemeInMessage(message: string): "light" | "dark" | null {
+  const text = message.toLowerCase();
+  if (
+    !/(theme|appearance|dark mode|light mode|dark theme|light theme)/.test(text)
+  )
+    return null;
+  if (text.includes("dark")) return "dark";
+  if (text.includes("light")) return "light";
+  return null;
+}
+
+function initialActivityFor(message: string): string {
+  const text = message.toLowerCase();
+  if (/(find|search|internship|job|opportunit|scholarship|hackathon|fellowship|cohort|course|scheme)/.test(text)) {
+    return "Understanding your request";
+  }
+  if (/(compare|eligible|match|document|deadline)/.test(text)) {
+    return "Checking verified opportunity details";
+  }
+  return "Understanding your request";
+}
 
 let cachedSessions: ChatSession[] = [];
 let cachedChatLimit = CHAT_PAGE_SIZE;
@@ -22,24 +48,91 @@ export default function ChatPage() {
   const [sessions, setSessions] = useState<ChatSession[]>(() => cachedSessions);
   const [chatLimit, setChatLimit] = useState(() => cachedChatLimit);
   const [hasMoreChats, setHasMoreChats] = useState(() => cachedHasMoreChats);
-  const [isChatsLoading, setIsChatsLoading] = useState(() => !cachedChatsLoaded);
-  const [isMoreChatsLoading, setIsMoreChatsLoading] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [isMessagesLoading, setIsMessagesLoading] = useState(false);
-  const [inputText, setInputText] = useState('');
+  const [inputText, setInputText] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [, setHasStreamingContent] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [activityLabel, setActivityLabel] = useState(
+    "Understanding your request",
+  );
+  const [failedPrompt, setFailedPrompt] = useState<{
+    messageId: string;
+    chatId: string;
+    content: string;
+  } | null>(null);
   const [isOpportunityPanelOpen, setIsOpportunityPanelOpen] = useState(false);
+  const [isOpportunityContextLoading, setIsOpportunityContextLoading] =
+    useState(() =>
+      Boolean(sessionStorage.getItem("saarthi-opportunity-context")),
+    );
   const { data: profile = null } = useProfile();
+  const queryClient = useQueryClient();
+  const { applyTheme } = useTheme();
+  const [installPromptEvent, setInstallPromptEvent] = useState<any>(null);
+
+  useEffect(() => {
+    const handleBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(e);
+    };
+    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
+    };
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (!installPromptEvent) return;
+    installPromptEvent.prompt();
+    const { outcome } = await installPromptEvent.userChoice;
+    if (outcome === "accepted") {
+      setInstallPromptEvent(null);
+    }
+  };
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const initialRouteChatIdRef = useRef(routeChatId);
   const activeSessionIdRef = useRef<string | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const isSendingRef = useRef(false);
+  const opportunityContextStartedRef = useRef(false);
+  const accountModeRef = useRef(profile?.accountType);
+  const accountModeInitializedRef = useRef(false);
 
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
   }, [activeSessionId]);
+
+  useEffect(() => {
+    // Initial profile hydration is not an account switch. Treating it as one
+    // used to abort a More Info stream that had just been started.
+    if (!profile?.accountType) return;
+    if (!accountModeInitializedRef.current) {
+      accountModeRef.current = profile.accountType;
+      accountModeInitializedRef.current = true;
+      return;
+    }
+    if (accountModeRef.current === profile?.accountType) return;
+    accountModeRef.current = profile?.accountType;
+    streamAbortRef.current?.abort();
+    cachedSessions = [];
+    cachedChatsLoaded = false;
+    cachedHasMoreChats = false;
+    cachedChatLimit = CHAT_PAGE_SIZE;
+    setSessions([]);
+    setMessages([]);
+    setActiveSessionId(null);
+    activeSessionIdRef.current = null;
+    queryClient.removeQueries({ queryKey: ["chats"] });
+    queryClient.removeQueries({ queryKey: ["seeker-feed"] });
+    navigate("/chat", { replace: true });
+  }, [profile?.accountType, navigate, queryClient]);
+
+  useEffect(() => () => streamAbortRef.current?.abort(), []);
 
   useEffect(() => {
     cachedSessions = sessions;
@@ -54,9 +147,28 @@ export default function ChatPage() {
   }, [hasMoreChats]);
 
   useEffect(() => {
+    if (activeSessionId) {
+      const activeSession = sessions.find((s) => s.id === activeSessionId);
+      if (activeSession) {
+        document.title = `${activeSession.title} | Saarthi AI`;
+      } else {
+        document.title = "Chat | Saarthi AI";
+      }
+    } else {
+      document.title = "Saarthi AI";
+    }
+    return () => {
+      document.title = "Saarthi AI";
+    };
+  }, [activeSessionId, sessions]);
+
+  useEffect(() => {
     async function loadInitialData() {
       if (cachedChatsLoaded) {
-        if (routeChatId && cachedSessions.some(chat => chat.id === routeChatId)) {
+        if (
+          routeChatId &&
+          cachedSessions.some((chat) => chat.id === routeChatId)
+        ) {
           setActiveSessionId(routeChatId);
           return;
         }
@@ -68,7 +180,6 @@ export default function ChatPage() {
         return;
       }
 
-      setIsChatsLoading(true);
       const oldChats = await chatService.getChats(CHAT_PAGE_SIZE + 1);
       const safeChats = oldChats || [];
       let visibleChats = safeChats.slice(0, CHAT_PAGE_SIZE);
@@ -76,11 +187,17 @@ export default function ChatPage() {
       let nextHasMoreChats = safeChats.length > CHAT_PAGE_SIZE;
       const initialRouteChatId = initialRouteChatIdRef.current;
 
-      if (initialRouteChatId && !visibleChats.some(chat => chat.id === initialRouteChatId)) {
+      if (
+        initialRouteChatId &&
+        !visibleChats.some((chat) => chat.id === initialRouteChatId)
+      ) {
         const allChats = await chatService.getChats();
-        const routeIndex = allChats.findIndex(chat => chat.id === initialRouteChatId);
+        const routeIndex = allChats.findIndex(
+          (chat) => chat.id === initialRouteChatId,
+        );
         if (routeIndex >= CHAT_PAGE_SIZE) {
-          nextLimit = Math.ceil((routeIndex + 1) / CHAT_PAGE_SIZE) * CHAT_PAGE_SIZE;
+          nextLimit =
+            Math.ceil((routeIndex + 1) / CHAT_PAGE_SIZE) * CHAT_PAGE_SIZE;
           visibleChats = allChats.slice(0, nextLimit);
           nextHasMoreChats = allChats.length > nextLimit;
         }
@@ -94,7 +211,10 @@ export default function ChatPage() {
       cachedChatLimit = nextLimit;
       cachedChatsLoaded = true;
 
-      if (initialRouteChatId && visibleChats.some(chat => chat.id === initialRouteChatId)) {
+      if (
+        initialRouteChatId &&
+        visibleChats.some((chat) => chat.id === initialRouteChatId)
+      ) {
         setActiveSessionId(initialRouteChatId);
         return;
       }
@@ -105,27 +225,50 @@ export default function ChatPage() {
         return;
       }
 
-      if (initialRouteChatId && visibleChats.length > 0) {
-        setActiveSessionId(visibleChats[0].id);
-        navigate(`/chat/${visibleChats[0].id}`, { replace: true });
+      // A newly-created opportunity chat can be ahead of the chat-list fetch.
+      // The route is authoritative, so never replace it with an older chat.
+      if (initialRouteChatId) {
+        setActiveSessionId(initialRouteChatId);
       }
-      setIsChatsLoading(false);
     }
-    loadInitialData().finally(() => setIsChatsLoading(false));
+    loadInitialData();
   }, [navigate, routeChatId]);
 
   useEffect(() => {
     if (!routeChatId) {
+      // A first prompt creates the chat and then navigates from /chat to
+      // /chat/:id. During that same render cycle the old route can still be
+      // visible; do not mistake it for a user reset and abort the new stream.
+      if (isSendingRef.current && activeSessionIdRef.current) return;
       if (activeSessionId !== null) {
+        streamAbortRef.current?.abort();
+        streamAbortRef.current = null;
+        isSendingRef.current = false;
+        setIsLoading(false);
+        setIsStreaming(false);
+        setHasStreamingContent(false);
+        setChatError(null);
         setActiveSessionId(null);
       }
       return;
     }
 
     if (!routeChatId || routeChatId === activeSessionId) return;
-    if (sessions.some(chat => chat.id === routeChatId)) {
+    // handleSendMessage sets this ref before navigating after creating a new
+    // chat. That route change belongs to the same active stream—do not abort
+    // the user's first prompt while React catches up with the new route.
+    if (activeSessionIdRef.current === routeChatId) {
       setActiveSessionId(routeChatId);
+      return;
     }
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    isSendingRef.current = false;
+    setIsLoading(false);
+    setIsStreaming(false);
+    setHasStreamingContent(false);
+    setChatError(null);
+    setActiveSessionId(routeChatId);
   }, [activeSessionId, routeChatId, sessions]);
 
   useEffect(() => {
@@ -138,216 +281,319 @@ export default function ChatPage() {
     async function loadMessages() {
       const requestedSessionId = sessionIdToLoad;
       setIsMessagesLoading(true);
-      const chatMessages = await chatService.getChatMessages(requestedSessionId);
-      if (requestedSessionId !== activeSessionIdRef.current) return;
-      setMessages(chatMessages);
-      setIsMessagesLoading(false);
+      try {
+        const chatMessages =
+          await chatService.getChatMessages(requestedSessionId);
+        if (requestedSessionId !== activeSessionIdRef.current) return;
+        setMessages(chatMessages);
+      } finally {
+        // Never leave a new route in a permanent loading state when a previous
+        // route's request finishes after navigation.
+        if (requestedSessionId === activeSessionIdRef.current) {
+          setIsMessagesLoading(false);
+        }
+      }
     }
     loadMessages();
   }, [activeSessionId]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isLoading]);
 
-  const removeEmptyNewChat = async (chatId: string | null) => {
-    if (!chatId) return;
-    const activeSession = sessions.find(session => session.id === chatId);
-    if (activeSession?.title !== 'New Chat') return;
-
-    const activeMessages = await chatService.getChatMessages(chatId);
-    if (activeMessages.length > 0) return;
-
-    await chatService.deleteChat(chatId);
-    setSessions(prev => prev.filter(session => session.id !== chatId));
-    cachedSessions = cachedSessions.filter(session => session.id !== chatId);
-  };
-
-  const handleNewChat = async () => {
-    if (activeSessionId) {
-      const activeSession = sessions.find(session => session.id === activeSessionId);
-      const activeMessages = await chatService.getChatMessages(activeSessionId);
-
-      if (activeSession?.title === 'New Chat' && activeMessages.length === 0) {
-        navigate(`/chat/${activeSessionId}`);
-        return;
-      }
+  const uploadFilesForCurrentChat = async (files: File[]): Promise<ChatAttachment[]> => {
+    let chatId = activeSessionId || activeSessionIdRef.current;
+    if (!chatId) {
+      const newSession = await chatService.createChat("New Chat");
+      const chatsQueryKey = ["chats", profile?.id, profile?.accountType];
+      await queryClient.cancelQueries({ queryKey: chatsQueryKey });
+      queryClient.setQueryData<ChatSession[]>(chatsQueryKey, current => [newSession, ...(current || []).filter(session => session.id !== newSession.id)]);
+      setSessions(prev => [newSession, ...prev]);
+      activeSessionIdRef.current = newSession.id;
+      chatId = newSession.id;
     }
-
-    const title = 'New Chat';
-    const newSession = await chatService.createChat(title);
-    setSessions(prev => [newSession, ...prev]);
-    setActiveSessionId(newSession.id);
-    setMessages([]);
-    setInputText('');
-    navigate(`/chat/${newSession.id}`);
+    return chatService.uploadAttachments(chatId, files);
   };
 
-  const handleSelectSession = async (id: string) => {
-    if (id === activeSessionId) return;
-    await removeEmptyNewChat(activeSessionId);
-    setActiveSessionId(id);
-    navigate(`/chat/${id}`);
-  };
-
-  const handleShowMoreChats = async () => {
-    setIsMoreChatsLoading(true);
-    const nextLimit = chatLimit + CHAT_PAGE_SIZE;
-    const chats = await chatService.getChats(nextLimit + 1);
-    setSessions(chats.slice(0, nextLimit));
-    setHasMoreChats(chats.length > nextLimit);
-    setChatLimit(nextLimit);
-    setIsMoreChatsLoading(false);
-  };
-
-  const handleSendMessage = async (directText?: string) => {
-    if (isLoading || isStreaming) return;
+  const handleSendMessage = async (directText?: string, attachments: ChatAttachment[] = []) => {
+    if (isSendingRef.current || isLoading || isStreaming) return;
     const sourceText = directText ?? inputText;
-    if (!sourceText.trim()) return;
+    if (!sourceText.trim() && !attachments.length) return;
 
+    isSendingRef.current = true;
     const queryText = sourceText.trim();
-    setInputText('');
+    setInputText("");
     setIsLoading(true);
+    setHasStreamingContent(false);
+    setActivityLabel(attachments.length ? `Reading ${attachments.length} file${attachments.length === 1 ? "" : "s"}...` : initialActivityFor(queryText));
+    setChatError(null);
+    setFailedPrompt(null);
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+    let targetChatId: string | null = activeSessionId || activeSessionIdRef.current;
+    let pendingUserMessage: Message | null = null;
+    let needsRouteCommit = Boolean(!activeSessionId && targetChatId);
 
     try {
-      let chatId = activeSessionId;
+      let chatId = targetChatId;
       if (!chatId) {
-        const newSession = await chatService.createChat(queryText.slice(0, 42));
-        setSessions(prev => [newSession, ...prev]);
-        setActiveSessionId(newSession.id);
+        const newSession = await chatService.createChat("New Chat");
+        const chatsQueryKey = ["chats", profile?.id, profile?.accountType];
+        await queryClient.cancelQueries({ queryKey: chatsQueryKey });
+        queryClient.setQueryData<ChatSession[]>(chatsQueryKey, current => [
+          newSession,
+          ...(current || []).filter(session => session.id !== newSession.id),
+        ]);
+        setSessions((prev) => [newSession, ...prev]);
+        // Keep the page on its current stable state until the first upload is
+        // complete. Setting activeSessionId here starts the message loader,
+        // which races the first attachment message and looks like a reload.
         activeSessionIdRef.current = newSession.id;
-        navigate(`/chat/${newSession.id}`, { replace: true });
+        // Do not navigate yet.  A route transition while a first-message file
+        // upload is in flight used to reset the new-chat state and lose the
+        // first prompt. The attachment must exist on the server first.
+        needsRouteCommit = true;
         chatId = newSession.id;
+        targetChatId = chatId;
       }
 
-      const userMsg = await chatService.sendMessage(chatId, queryText);
-      setMessages(prev => [...prev, userMsg]);
-      const updatedSessions = await chatService.getChats(chatLimit);
-      setSessions(updatedSessions);
+      const userMsg: Message = {
+        id: `pending-user-${Date.now()}`,
+        chatId,
+        sender: "user",
+        content: queryText || "Uploaded attachments",
+        createdAt: new Date().toISOString(),
+      };
+      pendingUserMessage = userMsg;
+      const uploadedAttachments = attachments;
+      if (uploadedAttachments.length) userMsg.attachments = uploadedAttachments;
+      if (needsRouteCommit) {
+        setActiveSessionId(chatId);
+        navigate(`/chat/${chatId}`, { replace: true });
+      }
+      setMessages((prev) => [...prev, userMsg]);
 
       setIsStreaming(true);
-      await chatService.streamBotResponse(chatId, queryText, nextMessage => {
-        if (activeSessionIdRef.current !== chatId) return;
-        setIsLoading(false);
-        setMessages(prev => {
-          const existingIndex = prev.findIndex(message => message.id === nextMessage.id);
-          if (existingIndex === -1) {
-            return [...prev, nextMessage];
-          }
+      await chatService.streamBotResponse(
+        chatId,
+        queryText,
+        (nextMessage) => {
+          if (activeSessionIdRef.current !== chatId) return;
+          setHasStreamingContent(true);
+          setMessages((prev) => {
+            const existingIndex = prev.findIndex(
+              (message) => message.id === nextMessage.id,
+            );
+            if (existingIndex === -1) {
+              return [...prev, nextMessage];
+            }
 
-          return prev.map(message => (
-            message.id === nextMessage.id ? nextMessage : message
-          ));
-        });
-      });
-      setSessions(await chatService.getChats(chatLimit));
+            return prev.map((message) =>
+              message.id === nextMessage.id ? nextMessage : message,
+            );
+          });
+        },
+        setActivityLabel,
+        controller.signal,
+        uploadedAttachments.map(attachment => attachment.id),
+      );
+      if (activeSessionIdRef.current === chatId) {
+        setMessages(await chatService.getChatMessages(chatId));
+        await queryClient.invalidateQueries({ queryKey: ["chat-insights", chatId] });
+      }
+      const refreshedSessions = await chatService.getChats(chatLimit);
+      setSessions(refreshedSessions);
+      queryClient.setQueryData(["chats", profile?.id, profile?.accountType], refreshedSessions);
+      const latestProfile = await profileService.getProfile();
+      queryClient.setQueryData(profileQueryKey, latestProfile);
+      // A normal chat response must never replay a stale profile theme over a
+      // setting the user changed elsewhere. Only apply an explicit theme
+      // command from this exact message.
+      const requestedTheme = requestedThemeInMessage(queryText);
+      if (requestedTheme && latestProfile.themePreference === requestedTheme)
+        applyTheme(requestedTheme);
     } catch (err) {
-      console.error('Error sending message:', err);
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+        setChatError("Response stopped.");
+      } else {
+        console.error("Error sending message:", err);
+        setChatError("Something went wrong. Please try again.");
+      }
+      if (pendingUserMessage && targetChatId) {
+        setFailedPrompt({
+          messageId: pendingUserMessage.id,
+          chatId: targetChatId,
+          content: queryText,
+        });
+      }
     } finally {
+      isSendingRef.current = false;
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+      }
       setIsLoading(false);
       setIsStreaming(false);
+      setHasStreamingContent(false);
     }
   };
 
-  const activeSession = (sessions || []).find(s => s.id === activeSessionId);
-  const promptChips = [
-    'Find benefits for a Rajasthan BCA student',
-    'Compare scholarship and skill programs',
-    'Build a 7-day action plan',
-  ];
-  const opportunities = useMemo(() => {
-    const assistantMessages = messages.filter(message => message.sender === 'assistant');
-    if (assistantMessages.length === 0) {
-      return [];
-    }
+  const handleStopStreaming = () => {
+    streamAbortRef.current?.abort();
+  };
 
-    return assistantMessages.slice(-3).map((message, index) => {
-      const cardsBlock = message.blocks?.find(block => block.type === 'cards');
-      if (cardsBlock && cardsBlock.type === 'cards' && cardsBlock.cards[0]) {
-        const card = cardsBlock.cards[0];
-        const scoreValue = card.meta?.Match || card.meta?.Fit || `${84 - index * 4}%`;
-        return {
-          title: card.title,
-          score: Number.parseInt(scoreValue, 10) || 80 - index * 4,
-          status: card.meta?.Priority || card.meta?.Type || 'Insight',
-        };
+  const handleRetryFailedPrompt = async () => {
+    if (!failedPrompt || isSendingRef.current || isLoading || isStreaming)
+      return;
+    const { chatId, content: retryContent } = failedPrompt;
+    if (!chatId) return;
+
+    isSendingRef.current = true;
+    setChatError(null);
+    setIsLoading(true);
+    setHasStreamingContent(false);
+    setActivityLabel("Understanding your request");
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+
+    try {
+      setIsStreaming(true);
+      await chatService.retryBotResponse(
+        chatId,
+        (nextMessage) => {
+          if (activeSessionIdRef.current !== chatId) return;
+          setHasStreamingContent(true);
+          setMessages((prev) => {
+            const existingIndex = prev.findIndex(
+              (message) => message.id === nextMessage.id,
+            );
+            return existingIndex === -1
+              ? [...prev, nextMessage]
+              : prev.map((message) =>
+                  message.id === nextMessage.id ? nextMessage : message,
+                );
+          });
+        },
+        setActivityLabel,
+        controller.signal,
+      );
+      if (activeSessionIdRef.current === chatId) {
+        setMessages(await chatService.getChatMessages(chatId));
+        await queryClient.invalidateQueries({ queryKey: ["chat-insights", chatId] });
       }
-
-      const text = message.content.toLowerCase();
-      const title = text.includes('marketing')
-        ? 'Marketing automation'
-        : text.includes('scholarship') || text.includes('benefit')
-          ? 'Benefit recommendation'
-        : text.includes('support')
-          ? 'Support copilot'
-          : text.includes('sales')
-            ? 'Sales intelligence'
-            : text.includes('workflow')
-              ? 'Workflow automation'
-              : 'AI insight';
-      return {
-        title,
-        score: text.includes('quick win') ? 88 : 80 - index * 4,
-        status: text.includes('strategic') ? 'Plan' : 'Idea',
-      };
-    });
-  }, [messages]);
-  const hasOpportunityData = opportunities.length > 0;
-  const nextBestAction = opportunities[0]
-    ? `Create a practical action plan for ${opportunities[0].title} with required data, missing documents, risks, and first 7 days of tasks.`
-    : 'Create a practical action plan for the best recommendation with required data, risks, and first 7 days of tasks.';
-  const opportunityActions = [
-    {
-      label: 'Next best action',
-      description: 'Ask for a roadmap after finding one strong match.',
-      icon: Route,
-      prompt: nextBestAction,
-    },
-    {
-      label: 'Compare matches',
-      description: 'Score fit, effort, deadline, and first task.',
-      icon: Target,
-      prompt: 'Compare my top recommendations by fit, effort, deadline, missing data, and first task.',
-    },
-    {
-      label: 'Find more matches',
-      description: 'Suggest more useful recommendations from context.',
-      icon: Lightbulb,
-      prompt: 'Suggest three more useful recommendations based on the user profile and goal.',
-    },
-  ];
-  const primaryOpportunity = opportunities[0];
+      setFailedPrompt(null);
+      setSessions(await chatService.getChats(chatLimit));
+      const latestProfile = await profileService.getProfile();
+      queryClient.setQueryData(profileQueryKey, latestProfile);
+      const requestedTheme = requestedThemeInMessage(retryContent);
+      if (requestedTheme && latestProfile.themePreference === requestedTheme)
+        applyTheme(requestedTheme);
+    } catch (err) {
+      console.error("Error retrying message:", err);
+      setChatError(
+        controller.signal.aborted
+          ? "Response stopped."
+          : "Something went wrong. Please try again.",
+      );
+    } finally {
+      isSendingRef.current = false;
+      if (streamAbortRef.current === controller) streamAbortRef.current = null;
+      setIsLoading(false);
+      setIsStreaming(false);
+      setHasStreamingContent(false);
+    }
+  };
 
   useEffect(() => {
-    if (hasOpportunityData) {
-      setIsOpportunityPanelOpen(true);
+    if (
+      !profile?.accountType ||
+      opportunityContextStartedRef.current ||
+      isLoading ||
+      isStreaming ||
+      isMessagesLoading
+    )
+      return;
+    const rawContext = sessionStorage.getItem("saarthi-opportunity-context");
+    if (!rawContext) {
+      setIsOpportunityContextLoading(false);
+      return;
     }
-  }, [hasOpportunityData, activeSessionId]);
+    try {
+      const context = JSON.parse(rawContext) as {
+        chatId?: string;
+        id?: string;
+        title?: string;
+        source?: string;
+        provider?: string;
+        match?: number;
+        why?: string;
+        applyUrl?: string;
+      };
+      if (!context.title) {
+        sessionStorage.removeItem("saarthi-opportunity-context");
+        setIsOpportunityContextLoading(false);
+        return;
+      }
+      // The opportunity page created this dedicated chat already. Wait until
+      // that route has become active; never create a second competing stream.
+      if (context.chatId && activeSessionId !== context.chatId) return;
+      opportunityContextStartedRef.current = true;
+      sessionStorage.removeItem("saarthi-opportunity-context");
+      const prompt = `Tell me more about this opportunity. Opportunity ID: ${context.id || "not provided"}. Title: ${context.title}. Source: ${context.source || "Verified source"}. Provider: ${context.provider || "not provided"}. Match score: ${context.match || 0}%. Why it matched: ${context.why || "Profile match"}. Apply link: ${context.applyUrl || "Not provided"}. Explain only verified overview, eligibility, documents, benefits, selection process, missing skills, application process, deadline, provider details, and practical AI advice. Clearly identify any detail that cannot be verified.`;
+      void handleSendMessage(prompt).finally(() =>
+        setIsOpportunityContextLoading(false),
+      );
+    } catch {
+      sessionStorage.removeItem("saarthi-opportunity-context");
+      setIsOpportunityContextLoading(false);
+    }
+  }, [
+    activeSessionId,
+    isLoading,
+    isStreaming,
+    isMessagesLoading,
+    profile?.accountType,
+  ]);
+
+  useEffect(() => {
+    if (!profile?.accountType || opportunityContextStartedRef.current || isLoading || isStreaming || isMessagesLoading) return;
+    const rawContext = sessionStorage.getItem("saarthi-provider-opportunity-context");
+    if (!rawContext) return;
+    try {
+      const context = JSON.parse(rawContext) as { chatId?: string; id?: string; title?: string; status?: string };
+      if (!context.chatId || !context.title || activeSessionId !== context.chatId) return;
+      opportunityContextStartedRef.current = true;
+      sessionStorage.removeItem("saarthi-provider-opportunity-context");
+      const prompt = `I want to manage my opportunity listing. Opportunity ID: ${context.id || "not provided"}. Title: ${context.title}. Current status: ${context.status || "unknown"}. Help me update its details, application link, skills, status, or publishing settings. Only make a change after I explicitly ask for it.`;
+      void handleSendMessage(prompt);
+    } catch {
+      sessionStorage.removeItem("saarthi-provider-opportunity-context");
+    }
+  }, [activeSessionId, isLoading, isStreaming, isMessagesLoading, profile?.accountType]);
+
+  const activeSession = (sessions || []).find((s) => s.id === activeSessionId);
+  useEffect(() => {
+    setIsOpportunityPanelOpen(Boolean(activeSessionId));
+  }, [activeSessionId]);
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-blue-50 text-blue-950 dark:bg-[#050505] dark:text-[#FFFFFF]">
-      <ChatSidebar
-        sessions={sessions}
-        activeSessionId={activeSessionId}
-        onSelectSession={handleSelectSession}
-        onNewChat={handleNewChat}
-        profile={profile}
-        isProfileLoading={!profile}
-        isChatsLoading={isChatsLoading}
-        hasMoreChats={hasMoreChats}
-        isMoreChatsLoading={isMoreChatsLoading}
-        onShowMoreChats={handleShowMoreChats}
-      />
-
+    <div className="flex flex-1 h-full overflow-hidden bg-blue-50 text-blue-950 dark:bg-[#050505] dark:text-[#FFFFFF]">
       <div className="flex-1 flex flex-col h-full overflow-hidden bg-white dark:bg-[#050505]">
-        <header className="h-14 border-b border-blue-100 bg-white px-4 md:px-6 flex items-center shrink-0 dark:border-[rgba(255,255,255,0.08)] dark:bg-[#050505]">
+        <header className="h-14 border-b border-blue-100 bg-white px-4 md:px-6 flex items-center justify-between shrink-0 dark:border-[rgba(255,255,255,0.08)] dark:bg-[#050505]">
           <h2 className="text-sm font-semibold text-blue-950 truncate dark:text-[#FFFFFF]">
-            {activeSession ? activeSession.title : 'New Chat'}
+            {activeSession ? activeSession.title : "New Chat"}
           </h2>
+          {installPromptEvent && (
+            <button
+              onClick={handleInstallClick}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-600 hover:bg-blue-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-blue-400 dark:hover:bg-zinc-800 transition"
+            >
+              Install App
+            </button>
+          )}
         </header>
 
         <div className="scrollbar-thin scrollbar-stable flex-1 overflow-y-auto">
-          {isMessagesLoading ? (
+          {isMessagesLoading && messages.length === 0 && !isLoading ? (
             <div className="mx-auto max-w-4xl space-y-5 px-4 py-5 md:px-6">
               <div className="flex items-start gap-3">
                 <Skeleton className="h-8 w-8 rounded-full" />
@@ -364,179 +610,139 @@ export default function ChatPage() {
                 </div>
               </div>
             </div>
-          ) : messages.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center p-6 text-center text-blue-500 dark:text-[#A1A1AA]">
-              <div className="relative mb-6 flex h-36 w-36 items-center justify-center rounded-full border border-blue-100 bg-blue-50 dark:border-[rgba(255,255,255,0.08)] dark:bg-[rgba(20,20,20,0.55)]">
-                <div className="absolute h-24 w-24 rounded-full border border-blue-200 dark:border-[rgba(59,130,246,0.32)]" />
-                <div className="absolute h-14 w-14 rounded-full border border-blue-300 dark:border-[#3B82F6]" />
-                <div className="absolute h-1.5 w-14 origin-left animate-pulse rounded-full bg-blue-500/70" />
-                <Crosshair className="h-8 w-8 text-blue-600 dark:text-[#3B82F6]" />
+          ) : isOpportunityContextLoading && messages.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center p-6 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
+                <Sparkles className="h-6 w-6 animate-pulse" />
               </div>
-              <h3 className="text-sm font-semibold text-blue-950 mb-1 dark:text-[#FFFFFF]">
-                Tell me the user profile. I will find useful matches.
+              <h3 className="mt-4 text-sm font-semibold text-blue-950 dark:text-white">
+                Preparing your opportunity conversation
               </h3>
-              <p className="mb-5 max-w-sm text-xs">
-                Pick a starter prompt or write your own question.
+              <p className="mt-1 max-w-sm text-xs text-blue-500 dark:text-zinc-400">
+                Loading the verified opportunity context and your match details…
               </p>
-              <div className="flex max-w-xl flex-wrap justify-center gap-2">
-                {promptChips.map(prompt => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    onClick={() => setInputText(prompt)}
-                    className="rounded-full border border-blue-100 bg-white px-3 py-2 text-xs font-medium text-blue-700 hover:border-blue-300 hover:text-blue-950 dark:border-[rgba(255,255,255,0.08)] dark:bg-[rgba(20,20,20,0.55)] dark:text-[#FFFFFF] dark:hover:border-[#3B82F6]"
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
             </div>
+          ) : messages.length === 0 ? (
+            profile?.accountType === "provider" ? (
+              <div className="h-full flex flex-col items-center justify-center p-6 text-center text-blue-500 dark:text-[#A1A1AA]">
+                <div className="relative mb-6 flex h-28 w-28 items-center justify-center rounded-full border border-blue-100 bg-blue-50 dark:border-[rgba(255,255,255,0.08)] dark:bg-[rgba(20,20,20,0.55)]">
+                  <div className="absolute h-20 w-20 rounded-full border border-blue-200 dark:border-[rgba(59,130,246,0.32)]" />
+                  <div className="absolute h-11 w-11 rounded-full border border-blue-300 dark:border-[#3B82F6]" />
+                  <Sparkles className="h-6 w-6 text-blue-600 dark:text-[#3B82F6] animate-pulse" />
+                </div>
+                 <h3 className="text-base font-bold text-blue-950 mb-2 dark:text-[#FFFFFF]">
+                   Welcome to Saarthi AI Recruiter
+                 </h3>
+                 <p className="max-w-md text-xs mb-6 text-slate-500 dark:text-zinc-400">
+                   I will help you draft listings, configure matching rules, and
+                   find matching candidates conversationally.
+                 </p>
+
+                <div className="w-full max-w-lg space-y-2.5">
+                  <div className="text-[11px] font-semibold text-blue-400 dark:text-zinc-500 uppercase tracking-wider mb-2">
+                    Contextual Actions
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {[
+                      { label: "Create a Job", prompt: "Create a Job" },
+                      {
+                        label: "Post an Internship",
+                        prompt: "Post an Internship",
+                      },
+                      {
+                        label: "Create a Hackathon",
+                        prompt: "Create a Hackathon",
+                      },
+                      {
+                        label: "Post a Freelance Project",
+                        prompt: "Post a Freelance Project",
+                      },
+                      {
+                        label: "Create an Opportunity",
+                        prompt: "Create an Opportunity",
+                      },
+                    ].map((item) => (
+                      <button
+                        key={item.label}
+                        onClick={() => handleSendMessage(item.prompt)}
+                        className="rounded-xl border border-blue-100 bg-white hover:bg-blue-50/50 p-3 text-left text-xs font-semibold text-blue-950 shadow-sm transition dark:border-zinc-800 dark:bg-zinc-900 dark:text-white dark:hover:bg-zinc-800 flex items-center justify-between"
+                      >
+                        <span>{item.label}</span>
+                        <ArrowRight className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="h-full flex flex-col items-center justify-center p-6 text-center text-blue-500 dark:text-[#A1A1AA]">
+                <div className="relative mb-6 flex h-36 w-36 items-center justify-center rounded-full border border-blue-100 bg-blue-50 dark:border-[rgba(255,255,255,0.08)] dark:bg-[rgba(20,20,20,0.55)]">
+                  <div className="absolute h-24 w-24 rounded-full border border-blue-200 dark:border-[rgba(59,130,246,0.32)]" />
+                  <div className="absolute h-14 w-14 rounded-full border border-blue-300 dark:border-[#3B82F6]" />
+                  <div className="absolute h-1.5 w-14 origin-left animate-pulse rounded-full bg-blue-500/70" />
+                  <Crosshair className="h-8 w-8 text-blue-600 dark:text-[#3B82F6]" />
+                </div>
+                <h3 className="text-sm font-semibold text-blue-950 mb-1 dark:text-[#FFFFFF]">
+                  Tell me the user profile. I will find useful matches.
+                </h3>
+                <p className="max-w-sm text-xs mb-4 text-slate-500 dark:text-zinc-400">
+                  Ask in your own words. Saarthi will use your profile and
+                  verified data only when relevant.
+                </p>
+              </div>
+            )
           ) : (
             <>
-              {messages.map(msg => (
+              {messages.map((msg) => (
                 <ChatMessage
                   key={msg.id}
                   message={msg}
                   profile={profile}
                   onPromptAction={handleSendMessage}
+                  showRetry={failedPrompt?.messageId === msg.id}
+                  isRetrying={isLoading || isStreaming}
+                  onRetry={handleRetryFailedPrompt}
                 />
               ))}
-              {isLoading && !isStreaming && <TypingIndicator />}
+              {/* Keep the safe progress status visible during streamed content too. */}
+              {isLoading && <TypingIndicator label={activityLabel} />}
               <div ref={messagesEndRef} />
             </>
           )}
         </div>
 
         <footer className="px-4 pb-7 pt-3 md:px-6 md:pb-8 bg-white shrink-0 dark:bg-[#050505]">
+          {chatError && (
+            <div className="mx-auto mb-2 flex max-w-3xl items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
+              <span>{chatError}</span>
+              <button
+                type="button"
+                onClick={() => setChatError(null)}
+                className="font-semibold hover:underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           <ChatInput
             value={inputText}
             onChange={setInputText}
-            onSend={() => handleSendMessage()}
+            onUpload={uploadFilesForCurrentChat}
+            onSend={(attachments) => handleSendMessage(undefined, attachments)}
+            onCancel={handleStopStreaming}
             isLoading={isLoading || isStreaming}
-            placeholder="Message Copilot..."
+            placeholder="Message Saarthi AI..."
           />
         </footer>
       </div>
 
-      {hasOpportunityData && (
-        <aside className={`hidden h-full shrink-0 animate-slide-left-fade-in overflow-hidden border-l border-blue-100 bg-blue-50/70 transition-[width] duration-200 dark:border-[rgba(255,255,255,0.08)] dark:bg-[rgba(20,20,20,0.55)] xl:flex xl:flex-col ${
-          isOpportunityPanelOpen ? 'w-80 p-4' : 'w-24 p-3'
-        }`}>
-        <div className={`mb-4 flex items-center ${isOpportunityPanelOpen ? 'justify-between' : 'justify-center'}`}>
-          {isOpportunityPanelOpen && (
-            <div className="flex items-center gap-2 text-sm font-semibold text-blue-950 dark:text-[#FFFFFF]">
-              <Sparkles className="h-4 w-4 text-blue-600 dark:text-[#3B82F6]" />
-              Insights Panel
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => setIsOpportunityPanelOpen(prev => !prev)}
-            className="rounded-lg border border-transparent p-2 text-blue-600 hover:border-blue-100 hover:bg-white hover:text-blue-950 dark:text-[#A1A1AA] dark:hover:border-[rgba(255,255,255,0.08)] dark:hover:bg-[rgba(255,255,255,0.08)] dark:hover:text-[#FFFFFF]"
-            title={isOpportunityPanelOpen ? 'Collapse panel' : 'Expand panel'}
-            aria-label={isOpportunityPanelOpen ? 'Collapse insights panel' : 'Expand insights panel'}
-          >
-            {isOpportunityPanelOpen ? <PanelRightClose className="h-5 w-5" /> : <PanelRightOpen className="h-5 w-5" />}
-          </button>
-        </div>
-
-        {isOpportunityPanelOpen ? (
-          <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto pr-1">
-            <div className="space-y-3">
-              {opportunities.map(item => (
-                <div key={`${item.title}-${item.score}`} className="rounded-xl border border-blue-100 bg-white p-3 dark:border-[rgba(255,255,255,0.08)] dark:bg-[rgba(20,20,20,0.55)]">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold text-blue-950 dark:text-[#FFFFFF]">{item.title}</div>
-                      <div className="mt-1 flex items-center gap-2 text-xs text-blue-500 dark:text-[#A1A1AA]">
-                        <Lightbulb className="h-3.5 w-3.5" />
-                        {item.status}
-                      </div>
-                    </div>
-                    <div className="rounded-full bg-blue-100 px-2 py-1 text-xs font-bold text-blue-700 dark:bg-[rgba(59,130,246,0.18)] dark:text-[#3B82F6]">
-                      {item.score}
-                    </div>
-                  </div>
-                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-blue-100 dark:bg-[rgba(255,255,255,0.08)]">
-                    <div className="h-full rounded-full bg-blue-600 dark:bg-[#3B82F6]" style={{ width: `${item.score}%` }} />
-                  </div>
-                  <button
-                    type="button"
-                    className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:text-blue-900 dark:text-[#A1A1AA] dark:hover:text-[#FFFFFF]"
-                  >
-                    <Target className="h-3.5 w-3.5" />
-                    Save insight
-                  </button>
-                </div>
-              ))}
-            </div>
-            <div className="mt-4 space-y-2">
-              {opportunityActions.map(action => {
-                const ActionIcon = action.icon;
-                return (
-                  <button
-                    key={action.label}
-                    type="button"
-                    onClick={() => setInputText(action.prompt)}
-                    className="w-full rounded-xl border border-blue-100 bg-white p-3 text-left text-xs text-blue-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-950 dark:border-[rgba(255,255,255,0.08)] dark:bg-[rgba(20,20,20,0.55)] dark:text-[#A1A1AA] dark:hover:border-[#3B82F6] dark:hover:bg-[rgba(59,130,246,0.14)] dark:hover:text-[#FFFFFF]"
-                  >
-                    <div className="mb-1.5 flex items-center gap-2 font-semibold text-blue-950 dark:text-[#FFFFFF]">
-                      <ActionIcon className="h-3.5 w-3.5" />
-                      {action.label}
-                    </div>
-                    {action.description}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : (
-          <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto pr-1">
-          <div className="flex flex-col items-center gap-2">
-            {primaryOpportunity && (
-              <div className="w-full rounded-xl border border-blue-100 bg-white p-2 text-center dark:border-[rgba(255,255,255,0.08)] dark:bg-[rgba(20,20,20,0.55)]">
-                <div className="mx-auto mb-1 flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-[rgba(59,130,246,0.14)] dark:text-[#3B82F6]">
-                  <Sparkles className="h-4 w-4" />
-                </div>
-                <div className="truncate text-[11px] font-semibold text-blue-950 dark:text-[#FFFFFF]" title={primaryOpportunity.title}>
-                  {primaryOpportunity.title}
-                </div>
-                <div className="mt-1 text-[10px] text-blue-500 dark:text-[#A1A1AA]">
-                  {primaryOpportunity.status}
-                </div>
-                <div className="mt-1 rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:bg-[rgba(59,130,246,0.18)] dark:text-[#3B82F6]">
-                  {primaryOpportunity.score}
-                </div>
-                <button
-                  type="button"
-                  className="mt-2 flex h-8 w-full items-center justify-center rounded-lg text-blue-600 transition hover:bg-blue-50 hover:text-blue-950 dark:text-[#A1A1AA] dark:hover:bg-[rgba(59,130,246,0.14)] dark:hover:text-[#FFFFFF]"
-                  title="Save insight"
-                  aria-label="Save insight"
-                >
-                  <Target className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-            {opportunityActions.map(action => {
-              const ActionIcon = action.icon;
-              return (
-                <button
-                  key={action.label}
-                  type="button"
-                  onClick={() => setInputText(action.prompt)}
-                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-blue-100 bg-white text-blue-600 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-950 dark:border-[rgba(255,255,255,0.08)] dark:bg-[rgba(20,20,20,0.55)] dark:text-[#A1A1AA] dark:hover:border-[#3B82F6] dark:hover:bg-[rgba(59,130,246,0.14)] dark:hover:text-[#FFFFFF]"
-                  title={action.label}
-                  aria-label={action.label}
-                >
-                  <ActionIcon className="h-4 w-4" />
-                </button>
-              );
-            })}
-          </div>
-          </div>
-        )}
-        </aside>
-      )}
+      <InsightsPanel
+        chatId={activeSessionId}
+        refreshKey={messages.length + (isLoading ? 1 : 0)}
+        open={isOpportunityPanelOpen}
+        onToggle={() => setIsOpportunityPanelOpen((prev) => !prev)}
+        onAction={handleSendMessage}
+      />
     </div>
   );
 }

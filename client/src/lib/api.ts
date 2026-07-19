@@ -1,6 +1,6 @@
 import { getAuthToken } from '@/lib/auth';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || '';
+export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 const DEFAULT_TIMEOUT_MS = 15000;
 
 export class ApiError extends Error {
@@ -44,7 +44,9 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
     if (!response.ok) {
       const message =
-        (data as { message?: string })?.message || `Request failed with status ${response.status}`;
+        (data as { detail?: string; message?: string })?.detail ||
+        (data as { message?: string })?.message ||
+        `Request failed with status ${response.status}`;
       throw new ApiError(message, response.status, data);
     }
 

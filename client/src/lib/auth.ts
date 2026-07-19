@@ -1,11 +1,15 @@
 const TOKEN_KEY = 'token';
 const USER_KEY = 'user';
+const AUTH_CHANGED_EVENT = 'saarthi-auth-changed';
+
+const notifyAuthChanged = () => window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
 
 export const getAuthToken = () =>
   typeof window !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null;
 
 export const setAuthToken = (token: string) => {
   localStorage.setItem(TOKEN_KEY, token);
+  notifyAuthChanged();
 };
 
 export const setAuthUser = (user: unknown) => {
@@ -24,8 +28,12 @@ export const getAuthUser = <T>(): T | null => {
 };
 
 export const clearAuth = () => {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(USER_KEY);
+  localStorage.clear();
+  sessionStorage.clear();
+  localStorage.setItem('theme', 'light');
+  document.documentElement.classList.remove('dark');
+  notifyAuthChanged();
 };
 
 export const isAuthenticated = () => Boolean(getAuthToken());
+export const authChangedEvent = AUTH_CHANGED_EVENT;

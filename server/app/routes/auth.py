@@ -7,6 +7,7 @@ from app.db.models import Profile, User
 from app.db.session import get_db
 from app.schemas.auth import AuthUser, SendOtpRequest, SendOtpResponse, VerifyOtpRequest, VerifyOtpResponse
 from app.services.otp_service import otp_service
+from app.routes.deps import is_admin_user
 
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -37,8 +38,15 @@ def verify_otp(payload: VerifyOtpRequest, db: Session = Depends(get_db)) -> Veri
             db.refresh(user)
 
     token = create_access_token(user.id, user.phone)
+    is_admin = is_admin_user(user)
     return VerifyOtpResponse(
         success=True,
         token=token,
-        user=AuthUser(id=str(user.id), phone=user.phone, name=user.name, isNewUser=is_new_user or not user.is_onboarded),
+        user=AuthUser(
+            id=str(user.id),
+            phone=user.phone,
+            name=user.name,
+            isNewUser=False if is_admin else is_new_user or not user.is_onboarded,
+            isAdmin=is_admin,
+        ),
     )

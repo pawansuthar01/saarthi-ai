@@ -63,6 +63,7 @@ export default function AuthPage() {
     setLoading(true);
     try {
       const response = await verifyOtp(phone, otp);
+      if (response.user.isAdmin) { navigate('/admin', { replace: true }); return; }
       if (response.user.isNewUser) { navigate('/onboarding', { state: { phone } }); return; }
       navigate(redirectTo, { replace: true });
     } catch (error) {

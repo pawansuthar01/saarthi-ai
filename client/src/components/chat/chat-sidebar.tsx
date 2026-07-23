@@ -5,7 +5,6 @@ import { useNavigate } from 'react-router-dom';
 import {
   Calendar,
   Camera,
-  Pencil,
   Save,
   X,
   LogOut,
@@ -25,7 +24,7 @@ import {
   FolderOpen,
   Users,
   Check,
-  Sparkles,
+  ShieldCheck,
 } from 'lucide-react';
 import { ChatSession } from '@/services/chat';
 import { UserProfile } from '@/services/profile';
@@ -300,6 +299,16 @@ export default function ChatSidebar({
             </div>
           )}
           <div className={isCollapsed ? 'flex flex-row gap-1 px-1' : 'space-y-1'}>
+            {profile?.isAdmin && (
+              <button
+                onClick={() => navigate('/admin')}
+                className={getNavButtonClass('/admin')}
+                title="Admin"
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0 text-blue-600 dark:text-[#3B82F6]" />
+                {!isCollapsed && <span>Admin</span>}
+              </button>
+            )}
             {profile?.accountType === 'provider' ? (
               <>
                 <button

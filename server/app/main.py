@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
-from app.routes import admin_ingestion, auth, chats, opportunities, profile
+from app.routes import admin, admin_ingestion, auth, chats, opportunities, profile
 from app.workers.scheduler import create_scheduler
 
 
@@ -22,6 +22,7 @@ app.include_router(profile.router)
 app.include_router(chats.router)
 app.include_router(opportunities.router)
 app.include_router(admin_ingestion.router)
+app.include_router(admin.router)
 
 _scheduler = create_scheduler()
 

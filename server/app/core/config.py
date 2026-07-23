@@ -88,6 +88,7 @@ class Settings(BaseSettings):
         return list(dict.fromkeys(model for model in (self.gemini_model, self.gemini_fallback_model) if model))
 
 
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()

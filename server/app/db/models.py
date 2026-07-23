@@ -21,6 +21,7 @@ class User(Base, TimestampMixin):
     phone: Mapped[str] = mapped_column(String(24), unique=True, index=True)
     name: Mapped[str | None] = mapped_column(String(160))
     is_onboarded: Mapped[bool] = mapped_column(Boolean, default=False)
+    role: Mapped[str] = mapped_column(String(24), default="user", server_default="user", index=True)
 
     profile: Mapped["Profile"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")
     provider_profile: Mapped["ProviderProfile"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")
@@ -59,7 +60,13 @@ class Profile(Base, TimestampMixin):
     department: Mapped[str] = mapped_column(String(180), default="")
     opportunity_focus: Mapped[str] = mapped_column(String(180), default="")
     avatar: Mapped[str] = mapped_column(Text, default="")
-    account_type: Mapped[str | None] = mapped_column(String(40), default=None, nullable=True, index=True)
+    account_type: Mapped[str] = mapped_column(
+        String(40),
+        default="seeker",
+        server_default="seeker",
+        nullable=False,
+        index=True,
+    )
 
     # Extended profile fields for autonomous recruitment workflow
     portfolio_url: Mapped[str] = mapped_column(Text, default="")

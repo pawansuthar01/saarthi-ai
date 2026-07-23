@@ -1,6 +1,6 @@
 import { ArrowRight, BadgeCheck, Briefcase, BriefcaseBusiness, GraduationCap, Landmark, Laptop, Shield, UserCheck, Zap } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { isAuthenticated } from '@/lib/auth';
+import { getAuthUser, isAuthenticated } from '@/lib/auth';
 import Logo from '@/components/ui/logo';
 
 const features = [
@@ -50,7 +50,9 @@ const testimonials = [
 
 export default function HomePage() {
   const signedIn = isAuthenticated();
-  const destination = signedIn ? '/chat' : '/auth';
+  const destination = signedIn
+    ? getAuthUser<{ isAdmin?: boolean }>()?.isAdmin ? '/admin' : '/chat'
+    : '/auth';
 
   return (
     <main className="min-h-screen bg-white text-slate-900 dark:bg-[#06070d] dark:text-[#E4E4E7]">

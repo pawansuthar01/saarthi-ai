@@ -6,6 +6,7 @@ class AuthUser(BaseModel):
     phone: str
     name: str | None = None
     isNewUser: bool = False
+    isAdmin: bool = False
 
 
 class SendOtpRequest(BaseModel):
@@ -26,4 +27,3 @@ class VerifyOtpResponse(BaseModel):
     success: bool
     token: str
     user: AuthUser
-

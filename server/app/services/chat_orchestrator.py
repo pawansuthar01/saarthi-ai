@@ -179,4 +179,11 @@ def stream_assistant_response(
                 agent_run_store.fail(stream_db, run, str(exc))
                 yield f"data: {json.dumps({'type': 'error', 'error': 'Agent failed to complete this request'})}\n\n"
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )

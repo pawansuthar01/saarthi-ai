@@ -3,10 +3,11 @@ import { profileService, UserProfile } from '../services/profile';
 
 export const profileQueryKey = ['profile'];
 
-export function useProfile() {
+export function useProfile(enabled = true) {
   return useQuery({
     queryKey: profileQueryKey,
     queryFn: profileService.getProfile,
+    enabled,
   });
 }
 

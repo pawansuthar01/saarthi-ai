@@ -427,7 +427,7 @@ function JourneyBar({ step }: { step: number }) {
 
 // ─── Candidate Drawer ─────────────────────────────────────────────────────────
 
-function CandidateDrawer({ candidate, opportunity, onClose, onChat }: {
+function CandidateDrawer({ candidate, onClose, onChat }: {
   candidate: Candidate;
   opportunity: Opportunity | null;
   onClose: () => void;

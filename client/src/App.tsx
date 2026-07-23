@@ -13,6 +13,9 @@ import SavedPage from '@/pages/saved';
 import MyOpportunities from '@/pages/my-opportunities';
 import Candidates from '@/pages/candidates';
 import Applications from '@/pages/applications';
+import AdminPage from '@/pages/admin';
+import AdminLayout from '@/layouts/admin-layout';
+import { AdminChatPage, AdminLogsPage, AdminOpportunitiesPage, AdminUserChatsPage, AdminUserPage, AdminUserProfilePage, AdminUsersPage } from '@/pages/admin-pages';
 
 export default function App() {
   return (
@@ -32,6 +35,14 @@ export default function App() {
             <Route path="/my-opportunities" element={<ProtectedRoute><Layout><MyOpportunities /></Layout></ProtectedRoute>} />
             <Route path="/candidates" element={<ProtectedRoute><Layout><Candidates /></Layout></ProtectedRoute>} />
             <Route path="/applications" element={<ProtectedRoute><Layout><Applications /></Layout></ProtectedRoute>} />
+            <Route path="/admin" element={<ProtectedRoute><AdminLayout><AdminPage /></AdminLayout></ProtectedRoute>} />
+            <Route path="/admin/users" element={<ProtectedRoute><AdminLayout><AdminUsersPage /></AdminLayout></ProtectedRoute>} />
+            <Route path="/admin/users/:userId" element={<ProtectedRoute><AdminLayout><AdminUserPage /></AdminLayout></ProtectedRoute>} />
+            <Route path="/admin/users/:userId/profile" element={<ProtectedRoute><AdminLayout><AdminUserProfilePage /></AdminLayout></ProtectedRoute>} />
+            <Route path="/admin/users/:userId/chats" element={<ProtectedRoute><AdminLayout><AdminUserChatsPage /></AdminLayout></ProtectedRoute>} />
+            <Route path="/admin/users/:userId/chats/:chatId" element={<ProtectedRoute><AdminLayout><AdminChatPage /></AdminLayout></ProtectedRoute>} />
+            <Route path="/admin/opportunities" element={<ProtectedRoute><AdminLayout><AdminOpportunitiesPage /></AdminLayout></ProtectedRoute>} />
+            <Route path="/admin/logs" element={<ProtectedRoute><AdminLayout><AdminLogsPage /></AdminLayout></ProtectedRoute>} />
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

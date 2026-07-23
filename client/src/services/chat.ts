@@ -58,6 +58,23 @@ type StreamChunk =
   | { type: 'done'; response: { content: string; blocks?: AIBlock[]; provider?: string; model?: string } }
   | { type: 'attachment_reading'; attachments: Array<{ name: string; kind: string; status: string }> };
 
+function takeStreamEvents(buffer: string, flush = false): [string[], string] {
+  const normalized = buffer.replace(/\r\n/g, '\n');
+  const events = normalized.split('\n\n');
+  const remainder = flush ? '' : (events.pop() || '');
+  return [flush ? events.filter(Boolean) : events, remainder];
+}
+
+function streamChunkFromEvent(event: string): StreamChunk | null {
+  const payload = event
+    .split('\n')
+    .filter(line => line.startsWith('data:'))
+    .map(line => line.slice(5).trimStart())
+    .join('\n')
+    .trim();
+  return payload ? JSON.parse(payload) as StreamChunk : null;
+}
+
 async function parseStreamError(response: Response): Promise<never> {
   const data = await response.json().catch(() => null);
   const message =
@@ -152,19 +169,13 @@ export const chatService = {
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split('\n\n');
-        buffer = events.pop() || '';
+        const parsed = takeStreamEvents(buffer);
+        const events = parsed[0];
+        buffer = parsed[1];
 
         for (const event of events) {
-          const line = event
-            .split('\n')
-            .find(item => item.startsWith('data:'));
-          if (!line) continue;
-
-          const payload = line.slice(5).trim();
-          if (!payload) continue;
-
-          const chunk = JSON.parse(payload) as StreamChunk;
+          const chunk = streamChunkFromEvent(event);
+          if (!chunk) continue;
           if (chunk.type === 'agent_started') {
             onProgress?.('Understanding your request');
             continue;
@@ -208,6 +219,19 @@ export const chatService = {
           }
         }
       }
+      buffer += decoder.decode();
+      const [remainingEvents] = takeStreamEvents(buffer, true);
+      for (const event of remainingEvents) {
+        const chunk = streamChunkFromEvent(event);
+        if (!chunk) continue;
+        if (chunk.type === 'error') throw new Error(chunk.error || 'Something went wrong. Please try again.');
+        if (chunk.type === 'content') finalMessage = { ...finalMessage, content: chunk.content };
+        if (chunk.type === 'block') finalMessage = { ...finalMessage, blocks: [...(finalMessage.blocks || []), chunk.block] };
+        if (chunk.type === 'done') {
+          finalMessage = { ...finalMessage, content: chunk.response.content, blocks: chunk.response.blocks || finalMessage.blocks || [] };
+        }
+        if (chunk.type === 'content' || chunk.type === 'block' || chunk.type === 'done') onUpdate(finalMessage);
+      }
     } finally {
       reader.releaseLock();
     }
@@ -246,12 +270,12 @@ export const chatService = {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split('\n\n');
-        buffer = events.pop() || '';
+        const parsed = takeStreamEvents(buffer);
+        const events = parsed[0];
+        buffer = parsed[1];
         for (const event of events) {
-          const line = event.split('\n').find(item => item.startsWith('data:'));
-          if (!line) continue;
-          const chunk = JSON.parse(line.slice(5).trim()) as StreamChunk;
+          const chunk = streamChunkFromEvent(event);
+          if (!chunk) continue;
           if (chunk.type === 'agent_started') {
             onProgress?.('Understanding your request');
             continue;
@@ -282,6 +306,17 @@ export const chatService = {
             onUpdate(finalMessage);
           }
         }
+      }
+      buffer += decoder.decode();
+      const [remainingEvents] = takeStreamEvents(buffer, true);
+      for (const event of remainingEvents) {
+        const chunk = streamChunkFromEvent(event);
+        if (!chunk) continue;
+        if (chunk.type === 'error') throw new Error(chunk.error || 'Something went wrong. Please try again.');
+        if (chunk.type === 'content') finalMessage = { ...finalMessage, content: chunk.content };
+        if (chunk.type === 'block') finalMessage = { ...finalMessage, blocks: [...(finalMessage.blocks || []), chunk.block] };
+        if (chunk.type === 'done') finalMessage = { ...finalMessage, content: chunk.response.content, blocks: chunk.response.blocks || finalMessage.blocks || [] };
+        if (chunk.type === 'content' || chunk.type === 'block' || chunk.type === 'done') onUpdate(finalMessage);
       }
     } finally {
       reader.releaseLock();

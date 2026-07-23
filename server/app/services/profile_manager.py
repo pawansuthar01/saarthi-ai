@@ -2,6 +2,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Profile, User, ProviderProfile
 from app.schemas.profile import ProfileUpdate, UserProfile, joined_at
+from app.routes.deps import is_admin_user
 
 
 def ensure_profile(db: Session, user: User) -> Profile:
@@ -50,6 +51,7 @@ def profile_to_schema(user: User, profile: Profile) -> UserProfile:
         opportunityFocus=profile.opportunity_focus or "",
         joinedAt=joined_at(user.created_at),
         accountType=profile.account_type or "seeker",
+        isAdmin=is_admin_user(user),
         
         # Seeker fields
         education=profile.education or "",
@@ -137,7 +139,7 @@ def update_profile(db: Session, user: User, data: ProfileUpdate, mark_onboarded:
     # Keep live recommendations current after meaningful seeker facts change.
     # This is best-effort: a matching/notification outage must never roll back a
     # successfully saved profile.
-    matching_fields = {"skills", "about", "education", "location", "role", "desiredJob", "opportunityFocus", "incomeRange"}
+    matching_fields = {"skills", "about", "education", "location", "role", "desiredJob", "opportunityFocus", "incomeRange", "accountType"}
     if profile.account_type == "seeker" and matching_fields.intersection(payload):
         try:
             from app.services.matching_engine import matching_engine

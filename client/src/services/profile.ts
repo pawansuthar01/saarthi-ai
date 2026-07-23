@@ -18,6 +18,7 @@ export interface UserProfile {
   opportunityFocus: string;
   joinedAt: string;
   accountType?: string;
+  isAdmin?: boolean;
 
   // Seeker fields
   education?: string;

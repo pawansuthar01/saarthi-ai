@@ -543,7 +543,12 @@ class CandidateMatchingEngine:
         seeker = db.get(User, seeker_id)
         if not seeker or not seeker.profile or seeker.profile.account_type != "seeker":
             return []
-        opportunities = db.scalars(select(Opportunity).where(Opportunity.status == "provider_published", Opportunity.verified.is_(True))).all()
+        opportunities = db.scalars(
+            select(Opportunity).where(
+                Opportunity.status.in_(["active", "provider_published"]),
+                Opportunity.verified.is_(True),
+            )
+        ).all()
         new_matches: list[dict] = []
         for opportunity in opportunities:
             previous = db.scalar(select(CandidateMatch).where(CandidateMatch.opportunity_id == opportunity.id, CandidateMatch.user_id == seeker_id))

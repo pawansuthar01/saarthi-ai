@@ -20,6 +20,7 @@ class UserProfile(BaseModel):
     opportunityFocus: str = ""
     joinedAt: str = ""
     accountType: str = "seeker"
+    isAdmin: bool = False
 
     # Seeker fields
     education: str = ""

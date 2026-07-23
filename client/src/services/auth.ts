@@ -6,6 +6,7 @@ export interface AuthUser {
   phone: string;
   name?: string;
   isNewUser?: boolean;
+  isAdmin?: boolean;
 }
 
 export interface SendOtpResponse {

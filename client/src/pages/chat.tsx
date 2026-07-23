@@ -276,6 +276,9 @@ export default function ChatPage() {
       setMessages([]);
       return;
     }
+    // A newly-created chat already owns optimistic user/assistant state. Fetching
+    // the empty server history during that stream makes the page appear to reload.
+    if (isSendingRef.current) return;
 
     const sessionIdToLoad = activeSessionId;
     async function loadMessages() {
@@ -704,7 +707,7 @@ export default function ChatPage() {
                   onRetry={handleRetryFailedPrompt}
                 />
               ))}
-              {/* Keep the safe progress status visible during streamed content too. */}
+              {/* Keep an assistant bubble visible from submit until completion. */}
               {isLoading && <TypingIndicator label={activityLabel} />}
               <div ref={messagesEndRef} />
             </>
